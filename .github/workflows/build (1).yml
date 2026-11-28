@@ -66,12 +66,12 @@ env:
   ART_BUILD_HOST_DEBUG: "false"
   GOGC: "50"
   GOMEMLIMIT: "9GiB"
-  _JAVA_OPTIONS: "-Xmx3g"
+  _JAVA_OPTIONS: "-Xmx4g"
 
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 358
+    timeout-minutes: 360
     permissions:
       contents: write
     env:
@@ -103,7 +103,7 @@ jobs:
               sudo swapon -p 100 /dev/zram0
             fi
           fi
-          sudo sysctl -w vm.swappiness=10
+          sudo sysctl -w vm.swappiness=60
 
           sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y --allow-remove-essential \
             'temurin-*' 'openjdk-*' 'google-chrome-*' 'microsoft-edge-*' 'firefox*' \

@@ -28,6 +28,7 @@ on:
         default: "systemimage vendorimage productimage systemextimage"
         type: choice
         options:
+          - target-files-package
           - bootimage
           - vendorimage
           - productimage

@@ -38,6 +38,9 @@ on:
           - systemimage vendorimage productimage systemextimage
           - systemimage vendorimage productimage systemextimage bootimage
           - bacon
+          - system_a
+          - vendor_a
+          - product_a
       enable_build_limit:
         description: "Enable 4h55m build cutoff & checkpoint upload (off = run up to GitHub 6h max)"
         required: true

@@ -29,6 +29,7 @@ on:
         type: choice
         options:
           - target-files-package
+          - superimage
           - bootimage
           - vendorimage
           - productimage

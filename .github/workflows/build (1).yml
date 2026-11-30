@@ -433,6 +433,10 @@ jobs:
              ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" ! -name "*.h" \
              -exec truncate -s 0 {} + 2>/dev/null || true
 
+            PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
+            mkdir -p "$PRODUCT_OUT"
+            cp "device/tcl/${{ inputs.device }}/prebuilts/dtb.img" "$PRODUCT_OUT/dtb.img"
+
             df -h / /mnt
             free -h
             mka WITH_DEXPREOPT=false ${{ inputs.target }} -j4

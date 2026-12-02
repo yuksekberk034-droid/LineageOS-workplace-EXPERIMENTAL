@@ -1,18 +1,7 @@
-# 1 "vendor/mediatek/proprietary/hardware/fstab/mt6761/fstab.in.mt6761"
-# 1 "<built-in>" 1
-# 1 "<built-in>" 3
-# 341 "<built-in>" 3
-# 1 "<command line>" 1
-# 1 "<built-in>" 2
-# 1 "vendor/mediatek/proprietary/hardware/fstab/mt6761/fstab.in.mt6761" 2
-# 134 "vendor/mediatek/proprietary/hardware/fstab/mt6761/fstab.in.mt6761"
 system /system ext4 ro wait,avb=vbmeta_system,logical,first_stage_mount,avb_keys=/avb/q-gsi.avbpubkey:/avb/r-gsi.avbpubkey:/avb/s-gsi.avbpubkey,slotselect
-system_ext /system_ext ext4 ro wait,avb=vbmeta_system,logical,first_stage_mount,avb_keys=/avb/q-gsi.avbpubkey:/avb/r-gsi.avbpubkey:/avb/s-gsi.avbpubkey,slotselect
-
 vendor /vendor ext4 ro wait,avb,logical,first_stage_mount,slotselect
-
-
 product /product ext4 ro wait,avb,logical,first_stage_mount,slotselect
+
 # 159 "vendor/mediatek/proprietary/hardware/fstab/mt6761/fstab.in.mt6761"
 /dev/block/by-name/md_udc /metadata ext4 noatime,nosuid,nodev,discard wait,check,formattable,first_stage_mount
 

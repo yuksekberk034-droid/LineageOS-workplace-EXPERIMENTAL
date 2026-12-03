@@ -35,8 +35,8 @@ on:
           - productimage
           - systemimage
           - vbmetaimage
-          - vbmeta_systemimage
-          - vbmeta_vendorimage
+          - vbmetasystemimage
+          - vbmetavendorimage
           - bacon
       enable_build_limit:
         description: "Enable 4h55m build cutoff & checkpoint upload (off = run up to GitHub 6h max)"

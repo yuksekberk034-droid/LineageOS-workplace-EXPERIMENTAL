@@ -332,6 +332,11 @@ jobs:
               sleep 60
               echo "=== [$(date -u +%H:%M:%S)] MEM: $(free -h | awk '/Mem:/ {print $3"/"$2}') | SWAP: $(free -h | awk '/Swap:/ {print $3"/"$2}') | DISK FREE /: $(df -h / | awk 'NR==2 {print $4}') | /mnt: $(df -h /mnt | awk 'NR==2 {print $4}') ==="
               FREE_KB=$(df -Pk / | awk 'NR==2 {print $4}')
+              if [ "${FREE_KB:-0}" -lt 3670016 ] && [ -f /mnt/swapfile ]; then
+                echo "=== [$(date -u +%H:%M:%S)] Low disk space (<3.5G), releasing /mnt/swapfile to prevent ENOSPC ==="
+                sudo swapoff /mnt/swapfile 2>/dev/null || true
+                sudo rm -f /mnt/swapfile
+              fi
             done
           ) &
           WATCHDOG_PID=$!

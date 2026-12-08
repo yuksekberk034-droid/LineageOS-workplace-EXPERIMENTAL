@@ -61,7 +61,8 @@ env:
   ALLOW_LOCAL_TIDY_TRUE: "false"
   SKIP_ABI_CHECKS: "true"
   SKIP_SOONG_TESTS: "true"
-  WITH_DEXPREOPT: "false"
+  WITH_DEXPREOPT: "true
+  DONT_DEXPREOPT_PREBUILTS: "true""
   WITH_DEXPREOPT_DEBUG_INFO: "false"
   PRODUCT_MINIMIZE_JAVA_DEBUG_INFO: "true"
   ART_BUILD_TARGET_DEBUG: "false"
@@ -439,7 +440,7 @@ jobs:
 
             df -h / /mnt
             free -h
-            mka WITH_DEXPREOPT=false ${{ inputs.target }} -j3
+            mka ${{ inputs.target }} -j3
 
 
             set_swap ""

@@ -87,7 +87,6 @@ TARGET_COPY_OUT_SYSTEM_EXT := system/system_ext
 
 # Platform
 TARGET_BOARD_PLATFORM := mt6761
-WITH_DEXPREOPT := false
 
 # Properties
 TARGET_SYSTEM_PROP += $(DEVICE_PATH)/system.prop

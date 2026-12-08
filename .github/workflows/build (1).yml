@@ -23,21 +23,10 @@ on:
           - eng
           - user
       target:
-        description: "Make target"
+        description: "Make target (space-separated)"
         required: true
-        default: "systemimage vendorimage productimage systemextimage"
-        type: choice
-        options:
-          - target-files-package
-          - superimage
-          - bootimage
-          - vendorimage
-          - productimage
-          - systemimage
-          - vbmetaimage
-          - vbmetasystemimage
-          - vbmetavendorimage
-          - bacon
+        default: "bootimage systemimage vendorimage"
+        type: string
       enable_build_limit:
         description: "Enable 4h55m build cutoff & checkpoint upload (off = run up to GitHub 6h max)"
         required: true
@@ -72,7 +61,6 @@ env:
   GOMEMLIMIT: "6GiB"
   _JAVA_OPTIONS: "-Xmx2048m"
 
-
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -84,7 +72,7 @@ jobs:
       GH_TOKEN: ${{ secrets.STORAGE_TOKEN || secrets.GITHUB_TOKEN }}
 
     steps:
-      - name: Purge Unused Ubuntu Packages & Configure 12GB ZRAM
+      - name: Free Runner Disk Space & Configure 12GB ZRAM
         run: |
           set -e
           sudo systemctl stop systemd-oomd docker docker.socket containerd snapd || true
@@ -93,7 +81,6 @@ jobs:
             echo -1000 | sudo tee "/proc/$pid/oom_score_adj" >/dev/null || true
           done
 
-          # Disable any pre-existing disk swapfile; temporary swap on /mnt is managed during the build step
           sudo swapoff -a || true
           sudo rm -f /mnt/swapfile
 
@@ -109,14 +96,6 @@ jobs:
             fi
           fi
           sudo sysctl -w vm.swappiness=60
-
-          sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y --allow-remove-essential \
-            'temurin-*' 'openjdk-*' 'google-chrome-*' 'microsoft-edge-*' 'firefox*' \
-            'azure-cli' 'google-cloud-cli' 'powershell' 'dotnet*' 'mono-*' \
-            'llvm-*' 'clang-*' 'mysql-*' 'postgresql-*' 'php*' 'ruby*' \
-            'snapd' 'apport*' 'man-db' 'fonts-noto*' || true
-          sudo apt-get autoremove -y --purge || true
-          sudo apt-get clean
 
           sudo rm -rf \
             /var/lib/docker \
@@ -334,9 +313,9 @@ jobs:
             while true; do
               sleep 60
               echo "=== [$(date -u +%H:%M:%S)] MEM: $(free -h | awk '/Mem:/ {print $3"/"$2}') | SWAP: $(free -h | awk '/Swap:/ {print $3"/"$2}') | DISK FREE /: $(df -h / | awk 'NR==2 {print $4}') | /mnt: $(df -h /mnt | awk 'NR==2 {print $4}') ==="
-              FREE_KB=$(df -Pk / | awk 'NR==2 {print $4}')
-              if [ "${FREE_KB:-0}" -lt 3670016 ] && [ -f /mnt/swapfile ]; then
-                echo "=== [$(date -u +%H:%M:%S)] Low disk space (<3.5G), releasing /mnt/swapfile to prevent ENOSPC ==="
+              MNT_FREE_KB=$(df -Pk /mnt | awk 'NR==2 {print $4}')
+              if [ "${MNT_FREE_KB:-0}" -lt 1572864 ] && [ -f /mnt/swapfile ]; then
+                echo "=== [$(date -u +%H:%M:%S)] Low /mnt space (<1.5G), releasing /mnt/swapfile ==="
                 sudo swapoff /mnt/swapfile 2>/dev/null || true
                 sudo rm -f /mnt/swapfile
               fi
@@ -350,7 +329,7 @@ jobs:
             OBJ_DIR="/home/runner/out/target/product/${{ inputs.device }}/obj"
             SOONG_INT="/home/runner/out/soong/.intermediates"
             while true; do
-              sleep 90
+              sleep 300
 
               find "$SYM_DIR" -type f -size +0c 2>/dev/null | while IFS= read -r f; do
                 REL="${f#$SYM_DIR/}"
@@ -420,21 +399,16 @@ jobs:
             }
             trap "set_swap \"\"" EXIT
 
-            set_swap 16G
+            set_swap 4G
+
+            # Truncate ~10.5 GB of unbuilt CTS/dEQP/old-VNDK binary & asset files in-place before Soong/Ninja parses the tree
+            find cts external/deqp external/ltp prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness sdk pdk developers \
+              -type f -size +32k \
+              ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" ! -name "*.h" \
+              -exec truncate -s 0 {} + 2>/dev/null || true
 
             source build/envsetup.sh
             lunch "lineage_${{ inputs.product }}-${{ inputs.build_type }}"
-
-            mka -j4 nothing
-
-           # Downsize swap from 16G to 5G (covers peak swap while freeing 11G disk for packaging)
-           set_swap 5G
-
-           # Truncate ~10.5 GB of unbuilt CTS/dEQP/old-VNDK binary & asset files in-place (preserves source code & dir timestamps)
-           find cts external/deqp external/ltp prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness sdk pdk developers \
-             -type f -size +32k \
-             ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" ! -name "*.h" \
-             -exec truncate -s 0 {} + 2>/dev/null || true
 
             PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
             mkdir -p "$PRODUCT_OUT"
@@ -442,8 +416,7 @@ jobs:
 
             df -h / /mnt
             free -h
-            mka ${{ inputs.target }} -j3
-
+            mka ${{ inputs.target }} -j4
 
             set_swap ""
             trap - EXIT
@@ -514,7 +487,7 @@ jobs:
           ASSETS+=( "$PRODUCT_OUT"/lineage-*.zip )
           shopt -u nullglob
 
-          for img in boot.img system.img vendor.img product.img system_ext.img recovery.img vbmeta.img dtbo.img; do
+          for img in boot.img system.img vendor.img product.img recovery.img vbmeta.img dtbo.img; do
             if [ -f "$PRODUCT_OUT/$img" ]; then
               ASSETS+=( "$PRODUCT_OUT/$img" )
             fi
@@ -536,5 +509,4 @@ jobs:
             /home/runner/out/target/product/${{ inputs.device }}/system.img
             /home/runner/out/target/product/${{ inputs.device }}/vendor.img
             /home/runner/out/target/product/${{ inputs.device }}/product.img
-            /home/runner/out/target/product/${{ inputs.device }}/system_ext.img
             /home/runner/out/target/product/${{ inputs.device }}/recovery.img

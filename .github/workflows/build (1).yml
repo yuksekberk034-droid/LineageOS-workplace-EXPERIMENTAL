@@ -58,7 +58,7 @@ env:
   ART_BUILD_TARGET_DEBUG: "false"
   ART_BUILD_HOST_DEBUG: "false"
   GOGC: "40"
-  GOMEMLIMIT: "6GiB"
+  GOMEMLIMIT: "4GiB"
   _JAVA_OPTIONS: "-Xmx2048m"
 
 jobs:
@@ -399,7 +399,7 @@ jobs:
             }
             trap "set_swap \"\"" EXIT
 
-            set_swap 4G
+            set_swap 12G
 
             # Truncate ~10.5 GB of unbuilt CTS/dEQP/old-VNDK binary & asset files in-place before Soong/Ninja parses the tree
             find cts external/deqp external/ltp prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness sdk pdk developers \

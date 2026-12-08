@@ -66,9 +66,9 @@ env:
   PRODUCT_MINIMIZE_JAVA_DEBUG_INFO: "true"
   ART_BUILD_TARGET_DEBUG: "false"
   ART_BUILD_HOST_DEBUG: "false"
-  GOGC: "50"
-  GOMEMLIMIT: "9GiB"
-  _JAVA_OPTIONS: "-Xmx4g"
+  GOGC: "40"
+  GOMEMLIMIT: "6GiB"
+  _JAVA_OPTIONS: "-Xmx2560m"
 
 jobs:
   build:
@@ -347,7 +347,7 @@ jobs:
             OBJ_DIR="/home/runner/out/target/product/${{ inputs.device }}/obj"
             SOONG_INT="/home/runner/out/soong/.intermediates"
             while true; do
-              sleep 12
+              sleep 90
 
               find "$SYM_DIR" -type f -size +0c 2>/dev/null | while IFS= read -r f; do
                 REL="${f#$SYM_DIR/}"
@@ -422,24 +422,25 @@ jobs:
             source build/envsetup.sh
             lunch "lineage_${{ inputs.product }}-${{ inputs.build_type }}"
 
-            mka -j2 nothing
+         mka -j4 nothing
 
-            # Downsize swap from 16G to 5G (covers 4.2G peak swap while freeing 11G disk for packaging)
-            set_swap 5G
+         # Downsize swap from 16G to 5G (covers peak swap while freeing 11G disk for packaging)
+         set_swap 5G
 
-            # Truncate ~9 GB of unbuilt CTS/dEQP/old-VNDK binary & asset files in-place (preserves source code & dir timestamps)
-            find cts external/deqp external/ltp prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 test/vts test/mts test/suite_harness sdk pdk developers \
-             -type f -size +32k \
-             ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" ! -name "*.h" \
-             -exec truncate -s 0 {} + 2>/dev/null || true
+         # Truncate ~10.5 GB of unbuilt CTS/dEQP/old-VNDK binary & asset files in-place (preserves source code & dir timestamps)
+         find cts external/deqp external/ltp prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness sdk pdk developers \
+          -type f -size +32k \
+          ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" ! -name "*.h" \
+          -exec truncate -s 0 {} + 2>/dev/null || true
 
-            PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
-            mkdir -p "$PRODUCT_OUT"
-            cp "device/tcl/${{ inputs.device }}/prebuilts/dtb.img" "$PRODUCT_OUT/dtb.img"
+         PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
+         mkdir -p "$PRODUCT_OUT"
+         cp "device/tcl/${{ inputs.device }}/prebuilts/dtb.img" "$PRODUCT_OUT/dtb.img"
 
-            df -h / /mnt
-            free -h
-            mka WITH_DEXPREOPT=false ${{ inputs.target }} -j4
+         df -h / /mnt
+         free -h
+         mka WITH_DEXPREOPT=false ${{ inputs.target }} -j3
+
 
             set_swap ""
             trap - EXIT

@@ -416,7 +416,8 @@ jobs:
 
             df -h / /mnt
             free -h
-            mka ${{ inputs.target }} -j4
+            mka ${{ inputs.target }} -j4 2>&1 | tee /tmp/build.log | awk "/^\[ *[0-9]+% / { if (++c % 250 == 0) print; next } { print }"
+
 
             set_swap ""
             trap - EXIT

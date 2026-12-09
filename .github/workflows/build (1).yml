@@ -473,6 +473,8 @@ jobs:
             exit 1
           else
             echo "Build failed with exit code $BUILD_EXIT"
+            tail -n 150 /tmp/build.log || true
+
             exit "$BUILD_EXIT"
           fi
 

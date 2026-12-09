@@ -310,13 +310,13 @@ jobs:
           set -o pipefail
           cd ~/android
 
-         (
-           while true; do
-             sleep 60
-             echo "=== [$(date -u +%H:%M:%S)] MEM: $(free -h | awk '/Mem:/ {print $3"/"$2}') | SWAP: $(free -h | awk '/Swap:/ {print $3"/"$2}') | DISK FREE /: $(df -h / | awk 'NR==2 {print $4}') | /mnt: $(df -h /mnt | awk 'NR==2 {print $4}') ==="
-           done
-         ) &
-         WATCHDOG_PID=$!
+          (
+            while true; do
+              sleep 60
+              echo "=== [$(date -u +%H:%M:%S)] MEM: $(free -h | awk '/Mem:/ {print $3"/"$2}') | SWAP: $(free -h | awk '/Swap:/ {print $3"/"$2}') | DISK FREE /: $(df -h / | awk 'NR==2 {print $4}') | /mnt: $(df -h /mnt | awk 'NR==2 {print $4}') ==="
+            done
+          ) &
+          WATCHDOG_PID=$!
 
 
           # Safe live cleaner: truncates terminal symbols, LINKED/*, unstripped/*, and *_shared/obj/*.o after .so links
@@ -380,44 +380,44 @@ jobs:
           ) &
           SYM_PRUNE_PID=$!
 
-       BUILD_CMD='
-         set -e
-         set -o pipefail
-         set_swap() {
-           local size="$1"
-           sudo swapoff /swapfile 2>/dev/null || true
-           sudo rm -f /swapfile
-           if [ -n "$size" ]; then
-             sudo fallocate -l "$size" /swapfile
-             sudo chmod 600 /swapfile
-             sudo mkswap /swapfile >/dev/null
-             sudo swapon /swapfile
-           fi
-         }
-         trap "set_swap \"\"" EXIT
+          BUILD_CMD='
+            set -e
+            set -o pipefail
+            set_swap() {
+              local size="$1"
+              sudo swapoff /swapfile 2>/dev/null || true
+              sudo rm -f /swapfile
+              if [ -n "$size" ]; then
+                sudo fallocate -l "$size" /swapfile
+                sudo chmod 600 /swapfile
+                sudo mkswap /swapfile >/dev/null
+                sudo swapon /swapfile
+              fi
+            }
+            trap "set_swap \"\"" EXIT
 
-         set_swap 8G
+            set_swap 8G
 
-         # Truncate ~10.5 GB of unbuilt CTS/dEQP/old-VNDK binary & asset files in-place before Soong/Ninja parses the tree
-         find cts external/deqp external/ltp prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness sdk pdk developers \
-           -type f -size +32k \
-           ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" ! -name "*.h" \
-           -exec truncate -s 0 {} + 2>/dev/null || true
+            # Truncate ~10.5 GB of unbuilt CTS/dEQP/old-VNDK binary & asset files in-place before Soong/Ninja parses the tree
+            find cts external/deqp external/ltp prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness sdk pdk developers \
+              -type f -size +32k \
+              ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" ! -name "*.h" \
+              -exec truncate -s 0 {} + 2>/dev/null || true
 
-         source build/envsetup.sh
-         lunch "lineage_${{ inputs.product }}-${{ inputs.build_type }}"
+            source build/envsetup.sh
+            lunch "lineage_${{ inputs.product }}-${{ inputs.build_type }}"
 
-         PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
-         mkdir -p "$PRODUCT_OUT"
-         cp "device/tcl/${{ inputs.device }}/prebuilts/dtb.img" "$PRODUCT_OUT/dtb.img"
+            PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
+            mkdir -p "$PRODUCT_OUT"
+            cp "device/tcl/${{ inputs.device }}/prebuilts/dtb.img" "$PRODUCT_OUT/dtb.img"
 
-         df -h / /mnt
-         free -h
-         mka ${{ inputs.target }} -j3 2>&1 | tee /tmp/build.log | awk "/^\[ *[0-9]+% / { if (++c % 250 == 0) print; next } { print }"
+            df -h / /mnt
+            free -h
+            mka ${{ inputs.target }} -j3 2>&1 | tee /tmp/build.log | awk "/^\[ *[0-9]+% / { if (++c % 250 == 0) print; next } { print }"
 
-         set_swap ""
-         trap - EXIT
-       '
+            set_swap ""
+            trap - EXIT
+          '
 
             set_swap 12G
 

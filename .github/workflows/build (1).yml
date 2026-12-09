@@ -82,6 +82,7 @@ jobs:
           done
 
           sudo swapoff -a || true
+          sudo losetup -D || true
           sudo rm -f /swapfile /mnt/swapfile
           sudo sysctl -w vm.swappiness=60
 
@@ -193,6 +194,7 @@ jobs:
             external/chromium-webview/prebuilt/x86_64
           find . -name ".git" -prune -exec rm -rf {} +
 
+          # Truncate large binaries inside unreferenced Clang toolchains while keeping Android.bp intact
           REFERENCED_CLANGS=$(grep -rhoE 'clang-[0-9a-zA-Z_-]+' build/ device/ vendor/ kernel/ 2>/dev/null | sort -u || true)
           for cdir in prebuilts/clang/host/linux-x86/clang-*; do
             [ -d "$cdir" ] || continue
@@ -201,10 +203,8 @@ jobs:
               clang-r450784*|clang-3289846*|clang-stable) continue ;;
             esac
             if ! printf '%s\n' "$REFERENCED_CLANGS" | grep -qxF "$cname"; then
-              if [ -z "$(find "$cdir" -name 'Android.bp' -print -quit)" ]; then
-                echo "Removing unreferenced Clang toolchain: $cdir"
-                rm -rf "$cdir"
-              fi
+              echo "Truncating unreferenced Clang binaries: $cdir"
+              find "$cdir" -type f -size +1M -exec truncate -s 0 {} + 2>/dev/null || true
             fi
           done
 
@@ -302,17 +302,24 @@ jobs:
             while true; do
               sleep 60
               echo "=== [$(date -u +%H:%M:%S)] MEM: $(free -h | awk '/Mem:/ {print $3"/"$2}') | SWAP: $(free -h | awk '/Swap:/ {print $3"/"$2}') | DISK FREE /: $(df -h / | awk 'NR==2 {print $4}') | /mnt: $(df -h /mnt | awk 'NR==2 {print $4}') ==="
+              FREE_KB=$(df -Pk / | awk 'NR==2 {print $4}')
+              if [ "${FREE_KB:-0}" -lt 3670016 ] && [ -f /swapfile ]; then
+                echo "=== [$(date -u +%H:%M:%S)] Low disk space (<3.5G), releasing /swapfile to prevent ENOSPC ==="
+                sudo swapoff -a 2>/dev/null || true
+                sudo losetup -D 2>/dev/null || true
+                sudo rm -f /swapfile
+              fi
             done
           ) &
           WATCHDOG_PID=$!
 
-          # Safe live cleaner: truncates terminal symbols, LINKED/*, unstripped/*, and *_shared/obj/*.o after .so links
+          # Safe live cleaner: truncates terminal symbols, LINKED/*, unstripped/*, and redundant .o files after linking/archiving
           (
             SYM_DIR="/home/runner/out/target/product/${{ inputs.device }}/symbols"
             OBJ_DIR="/home/runner/out/target/product/${{ inputs.device }}/obj"
             SOONG_INT="/home/runner/out/soong/.intermediates"
             while true; do
-              sleep 300
+              sleep 45
 
               find "$SYM_DIR" -type f -size +0c 2>/dev/null | while IFS= read -r f; do
                 REL="${f#$SYM_DIR/}"
@@ -324,7 +331,7 @@ jobs:
                 fi
               done
 
-              find "$OBJ_DIR" -path '*/LINKED/*' -type f -size +256k -mmin +2 2>/dev/null | while IFS= read -r f; do
+              find "$OBJ_DIR" -path '*/LINKED/*' -type f -size +256k -mmin +1 2>/dev/null | while IFS= read -r f; do
                 BASE=$(basename "$f")
                 INTER_DIR=$(dirname "$(dirname "$f")")
                 if [ -s "$INTER_DIR/$BASE" ]; then
@@ -335,7 +342,7 @@ jobs:
               done
 
               NDK_STEMS=$(find "$SOONG_INT" -type d -name '*.ndk' 2>/dev/null | sed 's|.*/||; s|\.ndk$||' | sort -u)
-              find "$SOONG_INT" -path '*/unstripped/*' ! -path '*_dylib/*' ! -path '*_rlib/*' ! -name '*.dylib.so' ! -name '*.rlib' -type f -size +256k -mmin +2 2>/dev/null | while IFS= read -r f; do
+              find "$SOONG_INT" -path '*/unstripped/*' ! -path '*_dylib/*' ! -path '*_rlib/*' ! -name '*.dylib.so' ! -name '*.rlib' -type f -size +256k -mmin +1 2>/dev/null | while IFS= read -r f; do
                 BASE=$(basename "$f")
                 STEM="${BASE%.*}"
                 case "$STEM" in
@@ -352,8 +359,8 @@ jobs:
                 fi
               done
 
-              # Safe .o cleanup strictly for *_shared variants after their linked .so exists (never touches *_static thin archives)
-              find "$SOONG_INT" -path '*_shared/obj/*' -name '*.o' -type f -size +64k -mmin +2 2>/dev/null | while IFS= read -r f; do
+              # Safe .o cleanup strictly for *_shared variants after their linked .so exists
+              find "$SOONG_INT" -path '*_shared/obj/*' -name '*.o' -type f -size +64k -mmin +1 2>/dev/null | while IFS= read -r f; do
                 VARIANT_DIR="${f%%/obj/*}"
                 [ -d "$VARIANT_DIR" ] || continue
                 LINKED_SO=$(find "$VARIANT_DIR" -maxdepth 1 -type f -size +0c -name '*.so' ! -name '*.tmp*' -print -quit 2>/dev/null)
@@ -361,6 +368,21 @@ jobs:
                   MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
                   truncate -s 0 "$f" 2>/dev/null || continue
                   touch -d "@$MTIME" "$f" 2>/dev/null || true
+                fi
+              done
+
+              # Safe .o cleanup for standard (!<arch>, non-thin) *_static variants after their .a archive is built
+              find "$SOONG_INT" -path '*_static/obj/*' -name '*.o' -type f -size +64k -mmin +1 2>/dev/null | while IFS= read -r f; do
+                VARIANT_DIR="${f%%/obj/*}"
+                [ -d "$VARIANT_DIR" ] || continue
+                ARCHIVE=$(find "$VARIANT_DIR" -maxdepth 1 -type f -size +0c -name '*.a' ! -name '*.tmp*' -print -quit 2>/dev/null)
+                if [ -n "$ARCHIVE" ] && [ ! "$f" -nt "$ARCHIVE" ]; then
+                  MAGIC=$(head -c 7 "$ARCHIVE" 2>/dev/null || true)
+                  if [ "$MAGIC" = "!<arch>" ]; then
+                    MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
+                    truncate -s 0 "$f" 2>/dev/null || continue
+                    touch -d "@$MTIME" "$f" 2>/dev/null || true
+                  fi
                 fi
               done
             done
@@ -371,32 +393,37 @@ jobs:
             set -e
             set -o pipefail
 
-            cleanup_swap() {
+            set_swap() {
+              local mb="$1"
               sudo swapoff -a 2>/dev/null || true
               sudo losetup -D 2>/dev/null || true
               sudo rm -f /swapfile
+              if [ "$mb" -gt 0 ]; then
+                sudo dd if=/dev/zero of=/swapfile bs=1M count="$mb" status=none
+                sudo chmod 600 /swapfile
+                sudo mkswap /swapfile >/dev/null
+                if ! sudo swapon /swapfile 2>/dev/null; then
+                  LOOP_DEV=$(sudo losetup --find --show /swapfile)
+                  sudo swapon "$LOOP_DEV"
+                fi
+              fi
             }
-            trap cleanup_swap EXIT
+            trap "set_swap 0" EXIT
 
-            cleanup_swap
-            sudo dd if=/dev/zero of=/swapfile bs=1M count=16384 status=none
-            sudo chmod 600 /swapfile
-            sudo mkswap /swapfile
-            if ! sudo swapon /swapfile 2>/dev/null; then
-              LOOP_DEV=$(sudo losetup --find --show /swapfile)
-              sudo swapon "$LOOP_DEV"
-            fi
-            swapon --show
-            free -h
-
-            # Truncate ~10.5 GB of unbuilt CTS/dEQP/old-VNDK binary & asset files in-place before Soong/Ninja parses the tree
-            find cts external/deqp external/ltp prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness sdk pdk developers \
+            # Truncate ~13 GB of unbuilt CTS/dEQP/autotest/old-VNDK binary & asset files before Soong parses the tree
+            find cts external/autotest external/deqp external/ltp external/skqp external/wpt external/wycheproof prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness tools/tradefederation sdk pdk developers \
               -type f -size +32k \
               ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" ! -name "*.h" \
               -exec truncate -s 0 {} + 2>/dev/null || true
 
+            # Stage 1: 16 GB swap for initial Soong/Blueprint graph generation
+            set_swap 16384
             source build/envsetup.sh
             lunch "lineage_${{ inputs.product }}-${{ inputs.build_type }}"
+            mka nothing
+
+            # Stage 2: Downsize swap to 5 GB (covers 4.2 GiB peak swap while freeing 11 GB disk space)
+            set_swap 5120
 
             PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
             mkdir -p "$PRODUCT_OUT"
@@ -406,7 +433,7 @@ jobs:
             free -h
             mka ${{ inputs.target }} -j3 2>&1 | tee /tmp/build.log | awk "/^\[ *[0-9]+% / { if (++c % 250 == 0) print; next } { print }"
 
-            cleanup_swap
+            set_swap 0
             trap - EXIT
           '
 

@@ -82,7 +82,7 @@ jobs:
           done
 
           sudo swapoff -a || true
-          sudo rm -f /mnt/swapfile
+          sudo rm -f /swapfile /mnt/swapfile
 
           sudo modprobe zram 2>/dev/null || true
           if [ ! -b /dev/zram0 ] && [ -e /sys/class/zram-control/hot_add ]; then
@@ -90,7 +90,7 @@ jobs:
           fi
           if [ -b /dev/zram0 ]; then
             sudo zramctl /dev/zram0 --reset 2>/dev/null || true
-            if sudo zramctl /dev/zram0 --algorithm zstd --size 12G 2>/dev/null; then
+            if sudo zramctl /dev/zram0 --algorithm zstd --size 8G 2>/dev/null; then
               sudo mkswap /dev/zram0 >/dev/null
               sudo swapon -p 100 /dev/zram0
             fi
@@ -310,19 +310,14 @@ jobs:
           set -o pipefail
           cd ~/android
 
-          (
-            while true; do
-              sleep 60
-              echo "=== [$(date -u +%H:%M:%S)] MEM: $(free -h | awk '/Mem:/ {print $3"/"$2}') | SWAP: $(free -h | awk '/Swap:/ {print $3"/"$2}') | DISK FREE /: $(df -h / | awk 'NR==2 {print $4}') | /mnt: $(df -h /mnt | awk 'NR==2 {print $4}') ==="
-              MNT_FREE_KB=$(df -Pk /mnt | awk 'NR==2 {print $4}')
-              if [ "${MNT_FREE_KB:-0}" -lt 1572864 ] && [ -f /mnt/swapfile ]; then
-                echo "=== [$(date -u +%H:%M:%S)] Low /mnt space (<1.5G), releasing /mnt/swapfile ==="
-                sudo swapoff /mnt/swapfile 2>/dev/null || true
-                sudo rm -f /mnt/swapfile
-              fi
-            done
-          ) &
-          WATCHDOG_PID=$!
+         (
+           while true; do
+             sleep 60
+             echo "=== [$(date -u +%H:%M:%S)] MEM: $(free -h | awk '/Mem:/ {print $3"/"$2}') | SWAP: $(free -h | awk '/Swap:/ {print $3"/"$2}') | DISK FREE /: $(df -h / | awk 'NR==2 {print $4}') | /mnt: $(df -h /mnt | awk 'NR==2 {print $4}') ==="
+           done
+         ) &
+         WATCHDOG_PID=$!
+
 
           # Safe live cleaner: truncates terminal symbols, LINKED/*, unstripped/*, and *_shared/obj/*.o after .so links
           (

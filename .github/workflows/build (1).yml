@@ -72,7 +72,7 @@ jobs:
       GH_TOKEN: ${{ secrets.STORAGE_TOKEN || secrets.GITHUB_TOKEN }}
 
     steps:
-      - name: Free Runner Disk Space & Configure 12GB ZRAM
+      - name: Free Runner Disk Space & Configure Out Directories
         run: |
           set -e
           sudo systemctl stop systemd-oomd docker docker.socket containerd snapd || true
@@ -83,18 +83,6 @@ jobs:
 
           sudo swapoff -a || true
           sudo rm -f /swapfile /mnt/swapfile
-
-          sudo modprobe zram 2>/dev/null || true
-          if [ ! -b /dev/zram0 ] && [ -e /sys/class/zram-control/hot_add ]; then
-            sudo cat /sys/class/zram-control/hot_add >/dev/null 2>&1 || true
-          fi
-          if [ -b /dev/zram0 ]; then
-            sudo zramctl /dev/zram0 --reset 2>/dev/null || true
-            if sudo zramctl /dev/zram0 --algorithm zstd --size 8G 2>/dev/null; then
-              sudo mkswap /dev/zram0 >/dev/null
-              sudo swapon -p 100 /dev/zram0
-            fi
-          fi
           sudo sysctl -w vm.swappiness=60
 
           sudo rm -rf \
@@ -318,7 +306,6 @@ jobs:
           ) &
           WATCHDOG_PID=$!
 
-
           # Safe live cleaner: truncates terminal symbols, LINKED/*, unstripped/*, and *_shared/obj/*.o after .so links
           (
             SYM_DIR="/home/runner/out/target/product/${{ inputs.device }}/symbols"
@@ -383,20 +370,24 @@ jobs:
           BUILD_CMD='
             set -e
             set -o pipefail
-            set_swap() {
-              local size="$1"
-              sudo swapoff /swapfile 2>/dev/null || true
-              sudo rm -f /swapfile
-              if [ -n "$size" ]; then
-                sudo fallocate -l "$size" /swapfile
-                sudo chmod 600 /swapfile
-                sudo mkswap /swapfile >/dev/null
-                sudo swapon /swapfile
-              fi
-            }
-            trap "set_swap \"\"" EXIT
 
-            set_swap 8G
+            cleanup_swap() {
+              sudo swapoff -a 2>/dev/null || true
+              sudo losetup -D 2>/dev/null || true
+              sudo rm -f /swapfile
+            }
+            trap cleanup_swap EXIT
+
+            cleanup_swap
+            sudo dd if=/dev/zero of=/swapfile bs=1M count=16384 status=none
+            sudo chmod 600 /swapfile
+            sudo mkswap /swapfile
+            if ! sudo swapon /swapfile 2>/dev/null; then
+              LOOP_DEV=$(sudo losetup --find --show /swapfile)
+              sudo swapon "$LOOP_DEV"
+            fi
+            swapon --show
+            free -h
 
             # Truncate ~10.5 GB of unbuilt CTS/dEQP/old-VNDK binary & asset files in-place before Soong/Ninja parses the tree
             find cts external/deqp external/ltp prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness sdk pdk developers \
@@ -415,31 +406,7 @@ jobs:
             free -h
             mka ${{ inputs.target }} -j3 2>&1 | tee /tmp/build.log | awk "/^\[ *[0-9]+% / { if (++c % 250 == 0) print; next } { print }"
 
-            set_swap ""
-            trap - EXIT
-          '
-
-            set_swap 12G
-
-            # Truncate ~10.5 GB of unbuilt CTS/dEQP/old-VNDK binary & asset files in-place before Soong/Ninja parses the tree
-            find cts external/deqp external/ltp prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness sdk pdk developers \
-              -type f -size +32k \
-              ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" ! -name "*.h" \
-              -exec truncate -s 0 {} + 2>/dev/null || true
-
-            source build/envsetup.sh
-            lunch "lineage_${{ inputs.product }}-${{ inputs.build_type }}"
-
-            PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
-            mkdir -p "$PRODUCT_OUT"
-            cp "device/tcl/${{ inputs.device }}/prebuilts/dtb.img" "$PRODUCT_OUT/dtb.img"
-
-            df -h / /mnt
-            free -h
-            mka ${{ inputs.target }} -j4 2>&1 | tee /tmp/build.log | awk "/^\[ *[0-9]+% / { if (++c % 250 == 0) print; next } { print }"
-
-
-            set_swap ""
+            cleanup_swap
             trap - EXIT
           '
 
@@ -452,8 +419,9 @@ jobs:
           fi
           BUILD_EXIT=$?
 
-          sudo swapoff /mnt/swapfile 2>/dev/null || true
-          sudo rm -f /mnt/swapfile
+          sudo swapoff -a 2>/dev/null || true
+          sudo losetup -D 2>/dev/null || true
+          sudo rm -f /swapfile
           kill "$SYM_PRUNE_PID" "$WATCHDOG_PID" 2>/dev/null || true
 
           set -e
@@ -493,7 +461,6 @@ jobs:
           else
             echo "Build failed with exit code $BUILD_EXIT"
             tail -n 150 /tmp/build.log || true
-
             exit "$BUILD_EXIT"
           fi
 

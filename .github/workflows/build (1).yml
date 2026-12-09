@@ -307,6 +307,7 @@ jobs:
       - name: Build LineageOS
         run: |
           set +e
+          set -o pipefail
           cd ~/android
 
           (

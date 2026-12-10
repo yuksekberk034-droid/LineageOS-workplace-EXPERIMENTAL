@@ -25,7 +25,7 @@ on:
       target:
         description: "Make target (space-separated)"
         required: true
-        default: "bootimage systemimage vendorimage"
+        default: "systemimage"
         type: string
       enable_build_limit:
         description: "Enable 4h55m build cutoff & checkpoint upload (off = run up to GitHub 6h max)"
@@ -377,7 +377,7 @@ jobs:
             trap cleanup_swap EXIT
 
             cleanup_swap
-            sudo dd if=/dev/zero of=/swapfile bs=1M count=8192 status=none
+            sudo dd if=/dev/zero of=/swapfile bs=1M count=12288 status=none
             sudo chmod 600 /swapfile
             sudo mkswap /swapfile >/dev/null
             if ! sudo swapon /swapfile 2>/dev/null; then

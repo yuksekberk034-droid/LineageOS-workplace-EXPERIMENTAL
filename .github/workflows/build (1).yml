@@ -370,21 +370,6 @@ jobs:
                   touch -d "@$MTIME" "$f" 2>/dev/null || true
                 fi
               done
-
-              # Safe .o cleanup for standard (!<arch>, non-thin) *_static variants after their .a archive is built
-              find "$SOONG_INT" -path '*_static/obj/*' -name '*.o' -type f -size +64k -mmin +1 2>/dev/null | while IFS= read -r f; do
-                VARIANT_DIR="${f%%/obj/*}"
-                [ -d "$VARIANT_DIR" ] || continue
-                ARCHIVE=$(find "$VARIANT_DIR" -maxdepth 1 -type f -size +0c -name '*.a' ! -name '*.tmp*' -print -quit 2>/dev/null)
-                if [ -n "$ARCHIVE" ] && [ ! "$f" -nt "$ARCHIVE" ]; then
-                  MAGIC=$(head -c 7 "$ARCHIVE" 2>/dev/null || true)
-                  if [ "$MAGIC" = "!<arch>" ]; then
-                    MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
-                    truncate -s 0 "$f" 2>/dev/null || continue
-                    touch -d "@$MTIME" "$f" 2>/dev/null || true
-                  fi
-                fi
-              done
             done
           ) &
           SYM_PRUNE_PID=$!

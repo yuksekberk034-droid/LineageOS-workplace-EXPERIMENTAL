@@ -371,11 +371,28 @@ jobs:
             trap "set_swap 0" EXIT
 
             # Truncate ~17 GB of unbuilt CTS/dEQP/ABI-dump/legacy-SDK/old-VNDK binary & asset files before Soong parses the tree
-            find cts external/autotest external/deqp external/icu/icu4c/source/test external/ltp external/skqp external/wpt external/wycheproof frameworks/base/docs prebuilts/abi-dumps prebuilts/devtools prebuilts/gradle-plugin prebuilts/sdk/1 prebuilts/sdk/2 prebuilts/sdk/3 prebuilts/sdk/4 prebuilts/sdk/5 prebuilts/sdk/6 prebuilts/sdk/7 prebuilts/sdk/8 prebuilts/sdk/9 prebuilts/sdk/10 prebuilts/sdk/11 prebuilts/sdk/12 prebuilts/sdk/13 prebuilts/sdk/14 prebuilts/sdk/15 prebuilts/sdk/16 prebuilts/sdk/17 prebuilts/sdk/18 prebuilts/sdk/19 prebuilts/sdk/20 prebuilts/sdk/21 prebuilts/sdk/22 prebuilts/sdk/23 prebuilts/sdk/24 prebuilts/sdk/25 prebuilts/sdk/sources prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts test/suite_harness tools/tradefederation sdk pdk developers \
-
-              -type f -size +32k \
-              ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" ! -name "*.h" \
-              -exec truncate -s 0 {} + 2>/dev/null || true
+            TRUNC_DIRS=(
+              cts external/autotest external/deqp external/icu/icu4c/source/test
+              external/ltp external/skqp external/wpt external/wycheproof
+              frameworks/base/docs prebuilts/abi-dumps prebuilts/devtools
+              prebuilts/gradle-plugin prebuilts/sdk/1 prebuilts/sdk/2
+              prebuilts/sdk/3 prebuilts/sdk/4 prebuilts/sdk/5 prebuilts/sdk/6
+              prebuilts/sdk/7 prebuilts/sdk/8 prebuilts/sdk/9 prebuilts/sdk/10
+              prebuilts/sdk/11 prebuilts/sdk/12 prebuilts/sdk/13 prebuilts/sdk/14
+              prebuilts/sdk/15 prebuilts/sdk/16 prebuilts/sdk/17 prebuilts/sdk/18
+              prebuilts/sdk/19 prebuilts/sdk/20 prebuilts/sdk/21 prebuilts/sdk/22
+              prebuilts/sdk/23 prebuilts/sdk/24 prebuilts/sdk/25 prebuilts/sdk/sources
+              prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30
+              prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts
+              test/suite_harness tools/tradefederation sdk pdk developers
+            )
+            find "${TRUNC_DIRS[@]}" -type f -size +32k \
+              ! -name "*.bp" ! -name "*.mk" ! -name "*.txt" ! -name "*.xml" \
+              ! -name "*.json" ! -name "*.go" ! -name "*.py" ! -name "*.sh" \
+              ! -name "*.rc" ! -name "*.te" ! -name "*.cil" ! -name "*.proto" \
+              ! -name "*.java" ! -name "*.kt" ! -name "*.c" ! -name "*.cpp" \
+              ! -name "*.h" \
+              -exec truncate -s 0 {} + >/dev/null 2>&1 || true
 
             # Stage 1: Full 12 GB swap for pre-ninja (Soong + Kati) so graph generation never hits OOM
             set_swap 12288
@@ -396,7 +413,7 @@ jobs:
 
             set_swap 0
             trap - EXIT
-          '
+            '
 
 
           if [ "${{ inputs.enable_build_limit }}" = "true" ]; then

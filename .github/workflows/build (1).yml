@@ -25,7 +25,7 @@ on:
       target:
         description: "Make target (space-separated)"
         required: true
-        default: "systemimage"
+        default: "bootimage systemimage vendorimage"
         type: string
       enable_build_limit:
         description: "Enable 4h55m build cutoff & checkpoint upload (off = run up to GitHub 6h max)"
@@ -288,13 +288,14 @@ jobs:
           ) &
           WATCHDOG_PID=$!
 
-          # Safe live cleaner: truncates terminal symbols, LINKED/*, unstripped/*, *_shared/obj/*.o, and standalone *_static/obj/*.o
+          # Safe live cleaner: truncates terminal symbols, LINKED/*, unstripped/*, *_shared/obj/*.o, and duplicate installed APKs
           (
-            SYM_DIR="/home/runner/out/target/product/${{ inputs.device }}/symbols"
-            OBJ_DIR="/home/runner/out/target/product/${{ inputs.device }}/obj"
+            PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
+            SYM_DIR="$PRODUCT_OUT/symbols"
+            OBJ_DIR="$PRODUCT_OUT/obj"
             SOONG_INT="/home/runner/out/soong/.intermediates"
             while true; do
-              sleep 60
+              sleep 20
 
               find "$SYM_DIR" -type f -size +0c 2>/dev/null | while IFS= read -r f; do
                 REL="${f#$SYM_DIR/}"
@@ -335,7 +336,7 @@ jobs:
               done
 
               # Safe .o cleanup strictly for *_shared variants after their linked .so exists
-              find "$SOONG_INT" -path '*_shared/obj/*' -name '*.o' -type f -size +64k -mmin +1 2>/dev/null | while IFS= read -r f; do
+              find "$SOONG_INT" -path '*_shared/obj/*' -name '*.o' -type f -size +8k -mmin +1 2>/dev/null | while IFS= read -r f; do
                 VARIANT_DIR="${f%%/obj/*}"
                 [ -d "$VARIANT_DIR" ] || continue
                 LINKED_SO=$(find "$VARIANT_DIR" -maxdepth 1 -type f -size +0c -name '*.so' ! -name '*.tmp*' -print -quit 2>/dev/null)
@@ -344,7 +345,19 @@ jobs:
                   truncate -s 0 "$f" 2>/dev/null || continue
                   touch -d "@$MTIME" "$f" 2>/dev/null || true
                 fi
-             done
+              done
+
+              # Safe cleanup of duplicate intermediate APKs once installed into system/ or vendor/
+              find "$OBJ_DIR/APPS" -maxdepth 2 -name 'package.apk' -type f -size +256k -mmin +1 2>/dev/null | while IFS= read -r f; do
+                APP_DIR=$(basename "$(dirname "$f")")
+                APP_NAME="${APP_DIR%_intermediates}"
+                INSTALLED=$(find "$PRODUCT_OUT/system" "$PRODUCT_OUT/vendor" -maxdepth 4 -name "${APP_NAME}.apk" -type f -size +0c -print -quit 2>/dev/null)
+                if [ -n "$INSTALLED" ] && [ ! "$f" -nt "$INSTALLED" ]; then
+                  MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
+                  truncate -s 0 "$f" 2>/dev/null || continue
+                  touch -d "@$MTIME" "$f" 2>/dev/null || true
+                fi
+              done
             done
           ) &
           SYM_PRUNE_PID=$!
@@ -370,18 +383,11 @@ jobs:
             }
             trap "set_swap 0" EXIT
 
-            # Truncate ~17 GB of unbuilt CTS/dEQP/ABI-dump/legacy-SDK/old-VNDK binary & asset files before Soong parses the tree
+            # Truncate ~15 GB of unbuilt CTS/dEQP/ABI-dump/old-VNDK binary & asset files before Soong parses the tree
             TRUNC_DIRS=(
               cts external/autotest external/deqp external/icu/icu4c/source/test
               external/ltp external/skqp external/wpt external/wycheproof
-              frameworks/base/docs prebuilts/abi-dumps prebuilts/devtools
-              prebuilts/gradle-plugin prebuilts/sdk/1 prebuilts/sdk/2
-              prebuilts/sdk/3 prebuilts/sdk/4 prebuilts/sdk/5 prebuilts/sdk/6
-              prebuilts/sdk/7 prebuilts/sdk/8 prebuilts/sdk/9 prebuilts/sdk/10
-              prebuilts/sdk/11 prebuilts/sdk/12 prebuilts/sdk/13 prebuilts/sdk/14
-              prebuilts/sdk/15 prebuilts/sdk/16 prebuilts/sdk/17 prebuilts/sdk/18
-              prebuilts/sdk/19 prebuilts/sdk/20 prebuilts/sdk/21 prebuilts/sdk/22
-              prebuilts/sdk/23 prebuilts/sdk/24 prebuilts/sdk/25 prebuilts/sdk/sources
+              frameworks/base/docs prebuilts/abi-dumps prebuilts/sdk/sources
               prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30
               prebuilts/vndk/v31 prebuilts/vndk/v32 test/vts test/mts
               test/suite_harness tools/tradefederation sdk pdk developers
@@ -413,8 +419,7 @@ jobs:
 
             set_swap 0
             trap - EXIT
-            '
-
+          '
 
           if [ "${{ inputs.enable_build_limit }}" = "true" ]; then
             echo "Build time limit ENABLED (295m safety cutoff with checkpointing)."
@@ -425,7 +430,7 @@ jobs:
           fi
           BUILD_EXIT=$?
 
-          sudo swapoff -a 2>/dev/null || true
+          sudo swapoff /swapfile 2>/dev/null || true
           sudo losetup -D 2>/dev/null || true
           sudo rm -f /swapfile
           kill "$SYM_PRUNE_PID" "$WATCHDOG_PID" 2>/dev/null || true

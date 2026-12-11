@@ -288,14 +288,27 @@ jobs:
           ) &
           WATCHDOG_PID=$!
 
-          # Safe live cleaner: truncates terminal symbols, LINKED/*, unstripped/*, *_shared/obj/*.o, and duplicate installed APKs
+          # Safe live cleaner: truncates terminal symbols, LINKED/*, unstripped/*, *_shared/obj/*.o, duplicate APKs, and 99% intermediates
           (
             PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
             SYM_DIR="$PRODUCT_OUT/symbols"
             OBJ_DIR="$PRODUCT_OUT/obj"
             SOONG_INT="/home/runner/out/soong/.intermediates"
             while true; do
-              sleep 20
+              sleep 5
+
+              if [ -s "$PRODUCT_OUT/installed-files.txt" ] && [ ! -f /tmp/final_pack_cleaned ]; then
+                touch /tmp/final_pack_cleaned
+                echo "=== [$(date -u +%H:%M:%S)] Final image packaging reached: releasing swap & intermediates ==="
+                sudo swapoff /swapfile 2>/dev/null || true
+                sudo losetup -D 2>/dev/null || true
+                sudo rm -f /swapfile
+                find "$SOONG_INT" -type f \( -name '*.a' -o -name '*.o' -o -name '*.jar' -o -name '*.dex' \) -size +128k 2>/dev/null | while IFS= read -r f; do
+                  MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
+                  truncate -s 0 "$f" 2>/dev/null || continue
+                  touch -d "@$MTIME" "$f" 2>/dev/null || true
+                done
+              fi
 
               find "$SYM_DIR" -type f -size +0c 2>/dev/null | while IFS= read -r f; do
                 REL="${f#$SYM_DIR/}"
@@ -415,7 +428,22 @@ jobs:
 
             df -h /
             free -h
-            mka ${{ inputs.target }} -j4 2>&1 | tee /tmp/build.log | awk "/=== \[|FAILED:|error:/ { print; next } /^\[ *[0-9]+% / { if (++c % 250 == 0) print }"
+            if ! mka ${{ inputs.target }} -j4 2>&1 | tee /tmp/build.log | awk "/=== \[|FAILED:|error:/ { print; next } /^\[ *[0-9]+% / { if (++c % 250 == 0) print }"; then
+              if [ -s "$PRODUCT_OUT/installed-files.txt" ]; then
+                echo "=== Retrying final image packaging after freeing swap & intermediates ==="
+                set_swap 0
+                rm -rf /home/runner/out/soong/.temp/tmp* 2>/dev/null || true
+                find /home/runner/out/soong/.intermediates -type f \( -name "*.a" -o -name "*.o" -o -name "*.jar" -o -name "*.dex" \) -size +128k 2>/dev/null | while IFS= read -r f; do
+                  MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
+                  truncate -s 0 "$f" 2>/dev/null || continue
+                  touch -d "@$MTIME" "$f" 2>/dev/null || true
+                done
+                df -h /
+                mka ${{ inputs.target }} -j4 2>&1 | tee -a /tmp/build.log | awk "/=== \[|FAILED:|error:/ { print; next } /^\[ *[0-9]+% / { if (++c % 250 == 0) print }"
+              else
+                exit 1
+              fi
+            fi
 
             set_swap 0
             trap - EXIT

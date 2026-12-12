@@ -214,7 +214,7 @@ jobs:
           printf '#!/usr/bin/env python3\nimport sys\nif "manifest" in sys.argv[1:]:\n    sys.stdout.write(open("/tmp/build-manifest-snapshot.xml").read())\n' > .repo/repo/repo
           chmod +x .repo/repo/repo
 
-          # Offload static prebuilts to /mnt via bind mounts while reserving 4.5 GB on /mnt for out/host
+          # Offload static prebuilts to /mnt via bind mounts while reserving 1.8 GB on /mnt for out/host
           for d in \
             prebuilts/build-tools \
             prebuilts/misc \
@@ -225,12 +225,15 @@ jobs:
             prebuilts/clang-tools \
             prebuilts/r8 \
             prebuilts/tools \
+            prebuilts/gradle-plugin \
+            prebuilts/maven_repo \
+            prebuilts/sdk/current \
             external/chromium-webview/prebuilt/arm \
             external/chromium-webview/prebuilt/arm64; do
             if [ -d "$HOME/android/$d" ]; then
               DIR_KB=$(du -sk "$HOME/android/$d" | awk '{print $1}')
               MNT_FREE_KB=$(df -Pk /mnt | awk 'NR==2 {print $4}')
-              if [ $((MNT_FREE_KB - DIR_KB)) -gt 4500000 ]; then
+              if [ $((MNT_FREE_KB - DIR_KB)) -gt 1800000 ]; then
                 mkdir -p "/mnt/prebuilts_ext/$(dirname "$d")"
                 mv "$HOME/android/$d" "/mnt/prebuilts_ext/$d"
                 mkdir -p "$HOME/android/$d"
@@ -288,7 +291,8 @@ jobs:
           ) &
           WATCHDOG_PID=$!
 
-          # Safe live cleaner: truncates terminal symbols, LINKED/*, unstripped/*, finished *_shared/*_static *.o, duplicate APKs, and 99% *.o (never *.jar)
+          # Safe live cleaner: never touches *.o during compilation or *.jar/*.dex at any stage;
+          # releases swap & *.o files once services.jar (~98.5%) or installed-files.txt (~99.9%) is built
           (
             PRODUCT_OUT="/home/runner/out/target/product/${{ inputs.device }}"
             SYM_DIR="$PRODUCT_OUT/symbols"
@@ -297,23 +301,13 @@ jobs:
             while true; do
               sleep 4
 
-              if [ -s "$PRODUCT_OUT/installed-files.txt" ] && [ ! -f /tmp/final_pack_cleaned ]; then
+              if { [ -s "$PRODUCT_OUT/system/framework/services.jar" ] || [ -s "$PRODUCT_OUT/installed-files.txt" ]; } && [ ! -f /tmp/final_pack_cleaned ]; then
                 touch /tmp/final_pack_cleaned
-                echo "=== [$(date -u +%H:%M:%S)] Final image packaging reached: releasing swap & .o files ==="
+                echo "=== [$(date -u +%H:%M:%S)] Java framework built: releasing swap & finished .o files ==="
                 sudo swapoff /swapfile 2>/dev/null || true
                 sudo losetup -D 2>/dev/null || true
                 sudo rm -f /swapfile
                 find "$SOONG_INT" "$OBJ_DIR" -name '*.o' -type f -size +16k 2>/dev/null | while IFS= read -r f; do
-                  MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
-                  truncate -s 0 "$f" 2>/dev/null || continue
-                  touch -d "@$MTIME" "$f" 2>/dev/null || true
-                done
-              fi
-
-              # Low-disk watermark safety valve: sweep finished .o files whenever / drops below 6 GB
-              ROOT_FREE_KB=$(df -Pk / | awk 'NR==2 {print $4}')
-              if [ "${ROOT_FREE_KB:-0}" -lt 6291456 ]; then
-                find "$SOONG_INT" "$OBJ_DIR" -name '*.o' -type f -size +16k -mmin +3 2>/dev/null | while IFS= read -r f; do
                   MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
                   truncate -s 0 "$f" 2>/dev/null || continue
                   touch -d "@$MTIME" "$f" 2>/dev/null || true
@@ -352,30 +346,6 @@ jobs:
                 fi
                 VARIANT_DIR=$(dirname "$(dirname "$f")")
                 if [ -s "$VARIANT_DIR/$BASE" ] || [ -s "$VARIANT_DIR/stripped/$BASE" ]; then
-                  MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
-                  truncate -s 0 "$f" 2>/dev/null || continue
-                  touch -d "@$MTIME" "$f" 2>/dev/null || true
-                fi
-              done
-
-              # Safe .o cleanup for *_shared variants after their linked .so exists
-              find "$SOONG_INT" -path '*_shared/obj/*' -name '*.o' -type f -size +8k -mmin +2 2>/dev/null | while IFS= read -r f; do
-                VARIANT_DIR="${f%%/obj/*}"
-                [ -d "$VARIANT_DIR" ] || continue
-                LINKED_SO=$(find "$VARIANT_DIR" -maxdepth 1 -type f -size +0c -name '*.so' ! -name '*.tmp*' -print -quit 2>/dev/null)
-                if [ -n "$LINKED_SO" ] && [ ! "$f" -nt "$LINKED_SO" ]; then
-                  MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
-                  truncate -s 0 "$f" 2>/dev/null || continue
-                  touch -d "@$MTIME" "$f" 2>/dev/null || true
-                fi
-              done
-
-              # Safe .o cleanup for *_static variants after their .a archive exists
-              find "$SOONG_INT" -path '*_static/obj/*' -name '*.o' -type f -size +8k -mmin +3 2>/dev/null | while IFS= read -r f; do
-                VARIANT_DIR="${f%%/obj/*}"
-                [ -d "$VARIANT_DIR" ] || continue
-                ARCHIVE_A=$(find "$VARIANT_DIR" -maxdepth 1 -type f -size +0c -name '*.a' ! -name '*.tmp*' -print -quit 2>/dev/null)
-                if [ -n "$ARCHIVE_A" ] && [ ! "$f" -nt "$ARCHIVE_A" ]; then
                   MTIME=$(stat -c %Y "$f" 2>/dev/null) || continue
                   truncate -s 0 "$f" 2>/dev/null || continue
                   touch -d "@$MTIME" "$f" 2>/dev/null || true
@@ -451,7 +421,7 @@ jobs:
             df -h /
             free -h
             if ! mka ${{ inputs.target }} -j4 2>&1 | tee /tmp/build.log | awk "/=== \[|FAILED:|error:/ { print; next } /^\[ *[0-9]+% / { if (++c % 250 == 0) print }"; then
-              if [ -s "$PRODUCT_OUT/installed-files.txt" ]; then
+              if [ -s "$PRODUCT_OUT/system/framework/services.jar" ] || [ -s "$PRODUCT_OUT/installed-files.txt" ]; then
                 echo "=== Retrying final image packaging after freeing swap & .o files ==="
                 set_swap 0
                 rm -rf /home/runner/out/soong/.temp/tmp* 2>/dev/null || true
